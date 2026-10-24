@@ -85,6 +85,7 @@ function tone(f0, f1, dur, type, vol){
 }
 const SFX = {
   shoot:()=>tone(900,300,.09,'square',.05),
+  wp:i=>i===1?tone(260,60,.18,'sawtooth',.09):i===2?tone(1200,500,.05,'square',.04):i===3?(tone(200,40,.3,'sawtooth',.12),tone(1500,200,.2,'square',.05)):tone(900,300,.09,'square',.05),
   hit:()=>tone(300,150,.06,'triangle',.07),
   boom:()=>{tone(180,30,.35,'sawtooth',.12); tone(90,20,.4,'square',.08);},
   hurt:()=>tone(220,60,.3,'sawtooth',.14),
@@ -97,7 +98,8 @@ const SFX = {
 // Touch layout: left half = floating move joystick, right half = floating aim stick,
 // big FIRE circle bottom-right. Pointer events + pointerId tracking give reliable multi-touch.
 const fire = {x:0,y:0,r:60,id:null,down:false};
-function layoutFire(){ fire.r = 52*UI; fire.x = W - fire.r*1.5 - 10; fire.y = H - fire.r*1.5 - 10; }
+const swp = {x:0,y:0,r:26};                              // SWAP weapon button
+function layoutFire(){ fire.r = 52*UI; fire.x = W - fire.r*1.5 - 10; fire.y = H - fire.r*1.5 - 10; swp.r = fire.r*.5; swp.x = fire.x - fire.r*1.85; swp.y = fire.y + fire.r*.1; }
 const mv = {id:null,ox:0,oy:0,x:0,y:0,dx:0,dy:0};      // movement stick
 const aim = {id:null,ox:0,oy:0,x:0,y:0,active:false};  // aim stick
 const keys = {}; let mouseFire = false, mouseAimed = false, mouseX = 0, mouseY = 0;
@@ -110,6 +112,7 @@ cv.addEventListener('pointerdown', e => {
   try { cv.setPointerCapture(e.pointerId); } catch(_){}
   const x = e.clientX, y = e.clientY;
   if (Math.hypot(x-fire.x, y-fire.y) < fire.r*1.35 && fire.id === null){ fire.id = e.pointerId; fire.down = true; }
+  else if (Math.hypot(x-swp.x, y-swp.y) < swp.r*1.4){ nextWeapon(); }
   else if (x < W/2 && mv.id === null){ mv.id = e.pointerId; mv.ox = mv.x = x; mv.oy = mv.y = y; mv.dx = mv.dy = 0; }
   else if (aim.id === null){ aim.id = e.pointerId; aim.ox = aim.x = x; aim.oy = aim.y = y; aim.active = true; }
 }, {passive:false});
@@ -144,13 +147,42 @@ window.addEventListener('keydown', e => {
   if (e.code === 'KeyP' || e.code === 'Escape') setPause(state === 'play');
   if (e.code === 'KeyM') toggleMute();
   if (e.code === 'KeyR' && state === 'play') startReload();
+  if (e.code === 'KeyQ' && state === 'play') nextWeapon();
+  if (/^Digit[1-4]$/.test(e.code) && state === 'play'){ const i = +e.code[5]-1; if (WEAPONS[i].unlock<=wave && i!==P.wi) equip(i); }
   if (e.code === 'Enter' && (state === 'menu' || state === 'over')) startGame();
   initAudio();
 });
 window.addEventListener('keyup', e => keys[e.code] = false);
 
 /* ---------- 4. ENTITIES -------------------------------------------------- */
-const MAG = 12, RELOAD_T = 1.2, FIRE_CD = .14;
+let MAG = 12, RELOAD_T = 1.2, FIRE_CD = .14;           // these follow the equipped weapon (see equip())
+
+/* ---------- WEAPON SYSTEM (v3) ------------------------------------------
+   WEAPONS holds the stats of every gun: mag = ammo, cd = delay between shots, rl = reload time,
+   n = bullets per shot, spr = spread angle, dmg = damage, pierce = extra enemies a bullet can pass.
+   Guns unlock by wave (unlock field). equip() swaps guns and remembers each gun's ammo. */
+const WEAPONS = [
+  {name:'BLASTER', mag:12, cd:.14, rl:1.2, n:1, spr:.05, dmg:1, spd:720,  life:1.1, col:'#ffc83d', pierce:0, unlock:1},
+  {name:'SPREAD',  mag:6,  cd:.50, rl:1.5, n:5, spr:.70, dmg:1, spd:640,  life:.55, col:'#ff6a3d', pierce:0, unlock:2},
+  {name:'PULSE',   mag:30, cd:.07, rl:1.6, n:1, spr:.14, dmg:1, spd:800,  life:.90, col:'#2de2ff', pierce:0, unlock:3},
+  {name:'RAILGUN', mag:4,  cd:.70, rl:1.8, n:1, spr:0,   dmg:3, spd:1100, life:1.0, col:'#b46bff', pierce:3, unlock:5}
+];
+let WP = WEAPONS[0], WAM = [], wpMsg = 0;
+function equip(i){
+  if (P.wi !== undefined) WAM[P.wi] = P.ammo;           // remember ammo of the gun we put away
+  P.wi = i; WP = WEAPONS[i]; MAG = WP.mag; RELOAD_T = WP.rl; FIRE_CD = WP.cd;
+  P.ammo = WAM[i] === undefined ? WP.mag : WAM[i]; P.reload = 0; P.cd = .15;
+}
+function nextWeapon(){                                  // SWAP button / Q key: next unlocked gun
+  for (let k=1;k<=WEAPONS.length;k++){
+    const j=(P.wi+k)%WEAPONS.length;
+    if (WEAPONS[j].unlock<=wave){ equip(j); tone(600,900,.06,'square',.05); return; }
+  }
+}
+function unlockCheck(){                                 // called at the start of every wave
+  const i = WEAPONS.findIndex(w=>w.unlock===wave);
+  if (i>0){ equip(i); wpMsg = 3; }
+}
 let P, enemies, bullets, ebullets, parts, rings;      // player, enemies, bullets, enemy bullets, particles, shock rings
 let score, wave, toSpawn, spawnT, waveBanner, shake, time, best = 0, state = 'menu', stars = [];
 try { best = +localStorage.getItem('neonSiegeBest') || 0; } catch(e){}
@@ -165,7 +197,7 @@ const TYPES = {
 };
 
 function resetGame(){
-  P = {x:W/2, y:H/2, r:16, hp:100, ammo:MAG, reload:0, cd:0, ang:-Math.PI/2, inv:0, vx:0, vy:0, mf:0};
+  P = {x:W/2, y:H/2, r:16, hp:100, ammo:MAG, reload:0, cd:0, ang:-Math.PI/2, inv:0, vx:0, vy:0, mf:0}; WAM=[]; equip(0); wpMsg=0;
   enemies=[]; bullets=[]; ebullets=[]; parts=[]; rings=[];
   score=0; wave=0; toSpawn=0; spawnT=0; waveBanner=0; shake=0; time=0;
   mv.id=aim.id=fire.id=null; mv.dx=mv.dy=0; fire.down=aim.active=false;
@@ -174,7 +206,7 @@ function resetGame(){
 
 /* ---------- 5. WAVES & DIFFICULTY --------------------------------------- */
 function nextWave(){
-  wave++; toSpawn = 5 + wave*3; spawnT = 1; waveBanner = 2; SFX.wave();
+  wave++; toSpawn = 5 + wave*3; spawnT = 1; waveBanner = 2; SFX.wave(); unlockCheck();
 }
 const diff = () => 1 + (wave-1)*.07;                  // speed multiplier grows each wave
 function pickType(){
@@ -241,11 +273,16 @@ function shoot(){
   if (P.reload>0 || P.cd>0) return;
   if (P.ammo<=0){ startReload(); return; }
   P.ammo--; P.cd = FIRE_CD;
-  const a = P.ang + (Math.random()-.5)*.05, sp = 720;
-  bullets.push({x:P.x+Math.cos(a)*22, y:P.y+Math.sin(a)*22, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, life:1.1,px:[],py:[]}); P.mf=.06;
+  const a = P.ang;
+  const w = WP;
+  for (let i=0;i<w.n;i++){                              // spread guns fire several pellets
+    const off = w.n>1 ? (i/(w.n-1)-.5)*w.spr : (Math.random()-.5)*w.spr, a2 = a + off;
+    bullets.push({x:P.x+Math.cos(a2)*22, y:P.y+Math.sin(a2)*22, vx:Math.cos(a2)*w.spd, vy:Math.sin(a2)*w.spd, life:w.life,px:[],py:[],dmg:w.dmg,pierce:w.pierce,col:w.col,hit:[]});
+  }
+  P.mf=.06;
   P.vx -= Math.cos(a)*30; P.vy -= Math.sin(a)*30;       // tiny recoil
   burst(P.x+Math.cos(a)*24, P.y+Math.sin(a)*24, '#fff6a0', 3, 90, .15);
-  SFX.shoot();
+  SFX.wp(P.wi);
   if (P.ammo===0) startReload();
 }
 function nearestEnemy(){
@@ -283,7 +320,7 @@ function update(dt){
   if (fire.down || mouseFire || keys.Space) shoot();
 
   // --- waves ---
-  if (waveBanner>0) waveBanner -= dt;
+  if (waveBanner>0) waveBanner -= dt; if (wpMsg>0) wpMsg -= dt;
   if (toSpawn>0){
     spawnT -= dt;
     if (spawnT<=0){ spawnEnemy(); toSpawn--; spawnT = Math.max(.25, 1.1 - wave*.05); }
@@ -294,8 +331,8 @@ function update(dt){
     const b=bullets[i]; b.x+=b.vx*dt; b.y+=b.vy*dt; b.life-=dt; trailPush(b);
     let dead = b.life<=0 || b.x<-20||b.x>W+20||b.y<-20||b.y>H+20;
     if (!dead) for (const e of enemies){                  // bullet vs enemy (circle test)
-      if ((e.x-b.x)**2+(e.y-b.y)**2 < (e.r+4)**2){
-        e.hp--; e.flash=.08; dead=true; SFX.hit();
+      if (!b.hit.includes(e) && (e.x-b.x)**2+(e.y-b.y)**2 < (e.r+4)**2){
+        e.hp -= b.dmg; e.flash=.08; b.hit.push(e); if (b.pierce-- <= 0) dead=true; SFX.hit();
         burst(b.x,b.y,e.col,4,140,.25); hitFx(b,e);
         if (e.hp<=0) killEnemy(e);
         break;
@@ -388,7 +425,7 @@ function draw(){
   ctx.globalAlpha=1;
   // bullets: fading trail + glow halo + white core
   for (const b of bullets){
-    drawTrail(b,'#ffc83d',5); glow(b.x,b.y,18,'#ffc83d',.8);
+    drawTrail(b,b.col,b.dmg>1?8:5); glow(b.x,b.y,b.dmg>1?26:18,b.col,.8);
     ctx.strokeStyle='#ffffff'; ctx.lineWidth=3; ctx.beginPath(); ctx.moveTo(b.x,b.y); ctx.lineTo(b.x-b.vx*.02,b.y-b.vy*.02); ctx.stroke();
   }
   for (const b of ebullets){
@@ -400,7 +437,7 @@ function draw(){
   for (const e of enemies) drawEnemy(e);
   drawPlayer();
   ctx.restore();
-  drawHUD(); drawControls();
+  drawHUD(); drawWeaponHUD(); drawControls();
 }
 function drawEnemy(e){
   ctx.save(); ctx.translate(e.x,e.y); const sc=1+(e.pulse||0)*.6; ctx.scale(sc,sc);
@@ -446,6 +483,15 @@ function drawHUD(){
     ctx.font=`800 ${Math.round(40*UI)}px system-ui,sans-serif`; ctx.fillText('WAVE '+wave, W/2, H*.28); ctx.globalAlpha=1;
   }
 }
+function drawWeaponHUD(){                                // gun name under the ammo bar + unlock banner
+  const fs=Math.round(16*UI), by=12+fs*2.7, ay=by+10*UI+8;
+  ctx.font=`700 ${Math.round(13*UI)}px system-ui,sans-serif`; ctx.textAlign='left'; ctx.textBaseline='top';
+  ctx.fillStyle=WP.col; ctx.fillText(WP.name, 12, ay+14*UI+fs);
+  if (wpMsg>0){
+    ctx.globalAlpha=Math.min(1,wpMsg); ctx.textAlign='center'; ctx.font=`800 ${Math.round(22*UI)}px system-ui,sans-serif`;
+    ctx.fillText('NEW WEAPON: '+WP.name, W/2, H*.28+52*UI); ctx.globalAlpha=1;
+  }
+}
 function drawControls(){
   if (!('ontouchstart' in window) && !navigator.maxTouchPoints) return;   // hide on desktop
   const lim=STICK*UI;
@@ -461,6 +507,9 @@ function drawControls(){
   ctx.globalAlpha=1; ctx.strokeStyle='#fff'; ctx.lineWidth=3; ctx.stroke();
   ctx.fillStyle='#fff'; ctx.font=`800 ${Math.round(20*UI)}px system-ui,sans-serif`; ctx.textAlign='center'; ctx.textBaseline='middle';
   ctx.fillText('FIRE',fire.x,fire.y);
+  ctx.globalAlpha=.5; ctx.fillStyle=WP.col; ctx.beginPath(); ctx.arc(swp.x,swp.y,swp.r,0,6.283); ctx.fill();   // SWAP button
+  ctx.globalAlpha=1; ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.stroke();
+  ctx.fillStyle='#fff'; ctx.font=`800 ${Math.round(12*UI)}px system-ui,sans-serif`; ctx.fillText('SWAP',swp.x,swp.y);
 }
 
 /* ---------- 8. UI / GAME STATE ------------------------------------------ */
@@ -476,7 +525,7 @@ function setPause(p){
   if (state!=='play' && state!=='pause') return;
   state = p?'pause':'play';
   mv.id=aim.id=fire.id=null; mv.dx=mv.dy=0; fire.down=aim.active=false; mouseFire=false;
-  if (p){ showOverlay('PAUSED','Move: left thumb / WASD\nAim: right thumb / mouse\nFire: big button / space\nReload: R (auto when empty)','Resume',true); pauseBtn.style.display=muteBtn.style.display='flex'; }
+  if (p){ showOverlay('PAUSED','Move: left thumb / WASD\nAim: right thumb / mouse\nFire: big button / space\nReload: R (auto when empty)\nSwap gun: SWAP button / Q or 1-4','Resume',true); pauseBtn.style.display=muteBtn.style.display='flex'; }
   else { ov.style.display='none'; last=performance.now(); }
 }
 function gameOver(){
@@ -500,7 +549,7 @@ function frame(now){
   requestAnimationFrame(frame);
 }
 resize(); resetGame();
-showOverlay('NEON SIEGE','Survive endless waves.\nLeft thumb moves, right thumb aims, FIRE shoots.\nDesktop: WASD + mouse + click or space.','Start',false);
+showOverlay('NEON SIEGE','Survive endless waves.\nLeft thumb moves, right thumb aims, FIRE shoots.\nNew guns unlock as you survive waves.\nDesktop: WASD + mouse + click or space.','Start',false);
 requestAnimationFrame(frame);
 
 /* ---------- 10. INSTALLABLE APP (PWA) ----------------------------------
