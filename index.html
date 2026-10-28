@@ -42,6 +42,10 @@
   .row{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:16px;padding:3px 0}
   .row button{min-width:96px;padding:9px 12px;border-radius:12px;border:2px solid #2de2ff;background:transparent;color:#2de2ff;font:inherit;font-weight:700;touch-action:manipulation}
   .row button.on{background:#2de2ff;color:#070b1a}
+.chars{display:grid;grid-template-columns:1fr 1fr;gap:10px}.char:nth-child(5){grid-column:1/-1}
+  .char{display:flex;flex-direction:column;align-items:center;gap:2px;padding:8px 4px;border-radius:14px;border:2px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#eaf6ff;font:inherit;touch-action:manipulation}
+  .char canvas{width:80px;height:80px}.char b{font-size:13px;letter-spacing:1px}.char small{font-size:10px;color:#9fb4cc}
+  .char.sel{border-color:var(--c);box-shadow:0 0 16px var(--c)}
 </style>
 </head>
 <body>
@@ -54,7 +58,7 @@
 <script>
 "use strict";
 /* ---------- SETTINGS (saved in localStorage) + QUALITY + BACKGROUND (v5) ---------- */
-const cfg = {sfx:1, vib:1, shake:2, q:0, auto:1, lefty:0, size:'m'};     // q: 0 auto, 1 high, 2 low
+const cfg = {sfx:1, vib:1, shake:2, q:0, auto:1, lefty:0, size:'m', ch:0};     // q: 0 auto, 1 high, 2 low
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('neonSiegeCfg')||'{}')); } catch(e){}
 const saveCfg = () => { try { localStorage.setItem('neonSiegeCfg', JSON.stringify(cfg)); } catch(e){} };
 const SA = {l:0,t:0,r:0,b:0}, saEl = document.getElementById('sa');       // notch / gesture-bar insets
@@ -456,7 +460,7 @@ function update(dt){
   P.cd -= dt; P.inv -= dt; P.mf -= dt; P.shield -= dt; P.dmgT -= dt; if (toast.t>0) toast.t -= dt; if (bossMsg>0) bossMsg -= dt; updatePickups(dt);
   // engine thruster sparks while moving
   if (Math.hypot(P.vx,P.vy)>90 && Math.random()<.7 && parts.length<PCAP*.85)
-    parts.push({x:P.x-P.vx*.04,y:P.y-P.vy*.04,vx:-P.vx*.25+(Math.random()-.5)*40,vy:-P.vy*.25+(Math.random()-.5)*40,life:.3,max:.3,col:'#2de2ff',sz:3});
+    parts.push({x:P.x-P.vx*.04,y:P.y-P.vy*.04,vx:-P.vx*.25+(Math.random()-.5)*40,vy:-P.vy*.25+(Math.random()-.5)*40,life:.3,max:.3,col:CH.c1,sz:3});
   if (P.reload>0){ P.reload -= dt; if (P.reload<=0){ P.ammo = MAG; P.reload = 0; } }
   if (fire.down || mouseFire || keys.Space || (cfg.auto && aim.active)) shoot();
 
@@ -564,7 +568,7 @@ function draw(){
   ctx.globalCompositeOperation='lighter';
   if (!lowQ){ const R=Math.max(W,H)*.7; glow(W*.25+Math.sin(time*.2)*W*.1,H*.3,R,'#2de2ff',.07); glow(W*.8+Math.cos(time*.17)*W*.1,H*.75,R,'#ff2fa0',.07); }   // drifting nebula light
   if (!lowQ) for (const e of enemies) glow(e.x,e.y,e.r*3.4,e.col,e.flash>0?.9:.45);   // enemy halos
-  glow(P.x,P.y,46,'#ff2fa0',.5);
+  glow(P.x,P.y,CH.halo,CH.c1,.5);
   for (const p of pickups) glow(p.x,p.y,28,PU[p.k].col,.55+.25*Math.sin(p.t*6));   // pickup glow
   if (P.shield>0) glow(P.x,P.y,60,'#2de2ff',.5);                                           // player halo
   if (P.mf>0) glow(P.x+Math.cos(P.ang)*26,P.y+Math.sin(P.ang)*26,30,'#fff6a0',P.mf*14);   // muzzle flash
@@ -610,11 +614,55 @@ function drawEnemy(e){
     ctx.fillStyle=e.col; ctx.fillRect(e.x-w/2,e.y-e.r-9,w*e.hp/e.max,4);
   }
 }
+/* ---------- HEROES (v6): five cosmetic characters, saved in cfg.ch -------- */
+const CHARS = [
+  {name:'CYBER NINJA',  theme:'Black + Electric Cyan', c1:'#2de2ff', c2:'#0b0f1a', halo:46},
+  {name:'PHANTOM',      theme:'Deep Purple + Violet',  c1:'#b46bff', c2:'#2a1250', halo:72},
+  {name:'TITAN',        theme:'Gunmetal + Crimson',    c1:'#ff2f4d', c2:'#4a525e', halo:58},
+  {name:'NEON SAMURAI', theme:'Black + Magenta',       c1:'#ff2fa0', c2:'#0b0a14', halo:50},
+  {name:'VOID HUNTER',  theme:'Obsidian + Ice Blue',   c1:'#8fd8ff', c2:'#05060c', halo:60}
+];
+let CH = CHARS[cfg.ch|0] || CHARS[0];
+function drawChar(c,t,g){
+  const A=c.c1, B=c.c2, id=CHARS.indexOf(c);
+  const line=(col,w,x1,y1,x2,y2)=>{ g.lineCap='round'; g.strokeStyle=col; g.beginPath(); g.moveTo(x1,y1); g.lineTo(x2,y2); g.globalAlpha=.25; g.lineWidth=w*3; g.stroke(); g.globalAlpha=1; g.lineWidth=w; g.stroke(); };   // glowing line
+  const poly=(p,fill,edge)=>{ g.beginPath(); p.forEach((q,i)=>i?g.lineTo(q[0],q[1]):g.moveTo(q[0],q[1])); g.closePath(); g.fillStyle=fill; g.fill(); if (edge){ g.strokeStyle=edge; g.lineWidth=1.5; g.stroke(); } };
+  const dot=(x,y,r,col)=>{ g.fillStyle=col; g.beginPath(); g.arc(x,y,r,0,6.283); g.fill(); };
+  const circ=(x,y,r,col)=>{ g.strokeStyle=col; g.lineWidth=1.5; g.beginPath(); g.arc(x,y,r,0,6.283); g.stroke(); };
+  if (id===0){                                                                  // CYBER NINJA: slim black armor, cyan visor, neon katana
+    poly([[-12,-9],[2,-12],[6,0],[2,12],[-12,9],[-8,0]], B, A);
+    line(A,2,-6,-5,2,-8); line(A,2,-6,5,2,8);
+    dot(0,0,7,B); circ(0,0,7,A); line(A,3,4,-4,4,4); line('#ffffff',1.2,4,-4,4,4);
+    line(A,2.5,4,11,30,11); line('#ffffff',1,6,11,28,11);
+  } else if (id===1){                                                           // PHANTOM: hooded, holographic mask, floating data, aura
+    poly([[-19,0],[-4,-11],[4,0],[-4,11]], 'rgba(120,60,200,.5)');
+    poly([[-10,-10],[4,-9],[8,0],[4,9],[-10,10],[-4,0]], B, A);
+    dot(1,0,8,'#1a0a33'); circ(1,0,8,A);
+    poly([[4,-5],[9,0],[4,5]], 'rgba(210,170,255,.85)');
+    for (let i=0;i<5;i++){ const a=t*1.6+i*1.26, r=20+Math.sin(t*2+i)*4; g.fillStyle=i%2?A:'#e6ccff'; g.fillRect(Math.cos(a)*r-1.5,Math.sin(a)*r-1.5,3,3); }
+  } else if (id===2){                                                           // TITAN: heavy gunmetal, big shoulders, red reactor
+    poly([[-14,-14],[8,-12],[12,0],[8,12],[-14,14]], B, '#9aa3ad');
+    poly([[-9,-21],[7,-20],[9,-11],[-11,-11]], '#5d6672', '#aeb6c0'); poly([[-9,21],[7,20],[9,11],[-11,11]], '#5d6672', '#aeb6c0');
+    g.globalAlpha=.3; dot(0,0,11+Math.sin(t*4),A); g.globalAlpha=1; dot(0,0,5.5,A); dot(0,0,2.5,'#ffd6d6');
+    dot(6,0,5,'#2f353d'); line(A,2,8,-2.5,8,2.5);
+  } else if (id===3){                                                           // NEON SAMURAI: kabuto helmet, angular pauldrons, magenta blade
+    poly([[-12,-17],[-2,-19],[6,-11],[2,-6],[-12,-8]], B, A); poly([[-12,17],[-2,19],[6,11],[2,6],[-12,8]], B, A);
+    poly([[-10,-7],[6,-5],[8,0],[6,5],[-10,7]], B, A);
+    dot(0,0,7,B); circ(0,0,7,A); line(A,2,-2,-8,6,0); line(A,2,-2,8,6,0); line('#ffffff',1.2,2,0,5,0);
+    dot(-9,-13,1.6,A); dot(-9,13,1.6,A); dot(0,-14,1.6,A); dot(0,14,1.6,A);
+    line(A,3,6,13,34,13); line('#ffffff',1,8,13,32,13);
+  } else {                                                                      // VOID HUNTER: minimal obsidian armor, icy eyes, mech limbs, cosmic motes
+    line('#2b3340',3,-8,-9,6,-12); line('#2b3340',3,-8,9,6,12); line('#2b3340',2.5,6,-12,16,-7); line('#2b3340',2.5,6,12,16,7); dot(6,-12,2,A); dot(6,12,2,A);
+    poly([[-12,-8],[2,-9],[6,0],[2,9],[-12,8]], B, '#3a4556');
+    dot(1,0,6.5,'#0a0d14'); circ(1,0,6.5,'#3a4556');
+    g.globalAlpha=.35; dot(4.5,-2.6,4,A); dot(4.5,2.6,4,A); g.globalAlpha=1; dot(4.5,-2.6,1.8,'#ffffff'); dot(4.5,2.6,1.8,'#ffffff');
+    for (let i=0;i<6;i++){ const a=-t*1.2+i*1.047, r=21+Math.sin(t*3+i*2)*3; g.globalAlpha=.8; dot(Math.cos(a)*r,Math.sin(a)*r,1.4,i%2?A:'#ffffff'); g.globalAlpha=1; }
+  }
+}
 function drawPlayer(){
   if (P.inv>0 && ((time*20)|0)%2) return;                               // blink while invulnerable
   ctx.save(); ctx.translate(P.x,P.y); ctx.rotate(P.ang);
-  ctx.fillStyle='#ff2fa0'; ctx.beginPath(); ctx.moveTo(22,0); ctx.lineTo(-14,-14); ctx.lineTo(-7,0); ctx.lineTo(-14,14); ctx.closePath(); ctx.fill();
-  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(0,0,5,0,6.283); ctx.fill();
+  drawChar(CH,time,ctx);
   ctx.restore();
   ctx.strokeStyle='rgba(45,226,255,.35)'; ctx.setLineDash([4,8]); ctx.lineWidth=2;   // aim guide
   ctx.beginPath(); ctx.moveTo(P.x+Math.cos(P.ang)*30,P.y+Math.sin(P.ang)*30);
@@ -672,7 +720,9 @@ function drawControls(){
 const $ = id => document.getElementById(id);
 const ov=$('ov'), ovT=$('ovT'), ovP=$('ovP'), btns=$('btns'), setList=$('setList'), pauseBtn=$('pauseBtn'), muteBtn=$('muteBtn');
 // menu(): one card is reused for every screen (start, help, settings, pause, game over)
+let charAnim = 0;
 function menu(title, html, items){
+  clearInterval(charAnim);
   ovT.textContent = title; ovP.innerHTML = html; setList.textContent = ''; btns.textContent = '';
   for (const [label, fn, alt] of items){
     const b = document.createElement('button'); b.className = 'btn'+(alt?' alt':''); b.textContent = label;
@@ -683,7 +733,20 @@ function menu(title, html, items){
 const stat = (k,v) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`;
 function showStart(){
   state = 'menu'; resetGame();
-  menu('NEON SIEGE', 'Survive endless waves.'+stat('BEST', best), [['PLAY', startGame], ['SETTINGS', () => showSettings(showStart), 1], ['HOW TO PLAY', showHelp, 1]]);
+  menu('NEON SIEGE', 'Survive endless waves.'+stat('BEST', best), [['PLAY', startGame], ['HERO: '+CH.name, showChars, 1], ['SETTINGS', () => showSettings(showStart), 1], ['HOW TO PLAY', showHelp, 1]]);
+}
+function showChars(){                                                      // hero select: live animated previews
+  menu('CHOOSE HERO', '', [['BACK', showStart]]);
+  const grid = document.createElement('div'), cvs = []; grid.className = 'chars';
+  CHARS.forEach((c,i) => {
+    const b = document.createElement('button'), k = document.createElement('canvas'), n = document.createElement('b'), s = document.createElement('small');
+    k.width = k.height = 120; n.textContent = c.name; s.textContent = c.theme;
+    b.className = 'char'+(i===cfg.ch ? ' sel' : ''); b.style.setProperty('--c', c.c1); b.append(k, n, s);
+    b.onclick = () => { cfg.ch = i; CH = c; saveCfg(); grid.querySelectorAll('.char').forEach((el,j) => el.classList.toggle('sel', j===i)); };
+    grid.appendChild(b); cvs.push(k);
+  });
+  setList.appendChild(grid);
+  charAnim = setInterval(() => { const t = performance.now()/1000; cvs.forEach((k,i) => { const g = k.getContext('2d'); g.setTransform(1,0,0,1,0,0); g.clearRect(0,0,120,120); g.translate(60,60); g.scale(1.9,1.9); g.rotate(-.5); drawChar(CHARS[i], t, g); }); }, 66);
 }
 function showHelp(){
   menu('HOW TO PLAY', 'Left thumb: move<br>Right thumb: aim (auto-fires)<br>FIRE: shoot · SWAP: change gun · RELOAD<br>Desktop: WASD, mouse, Space, R, Q, 1-4<br>New guns unlock at waves 2, 3 and 5.<br>A boss arrives every 5 waves. Grab power-ups!', [['BACK', showStart]]);
